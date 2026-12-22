@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type Redis from 'ioredis';
 import type { Pool } from 'pg';
@@ -32,9 +34,58 @@ export interface UnifiedServerContext {
   stopBackgroundJobs: () => Promise<void>;
 }
 
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function registerFrontendStaticRoutes(app: FastifyInstance): void {
+  const candidates = [
+    path.resolve(process.cwd(), 'frontend/dist'),
+    path.resolve(__dirname, '../frontend/dist'),
+  ];
+  const distDir = candidates.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
+
+  if (!distDir) {
+    app.get('/', async (_req, reply) =>
+      reply.code(200).send({
+        service: 'blinkut-unified-gateway',
+        message: 'Frontend bundle not built yet. Run npm run build:frontend.',
+      }),
+    );
+    return;
+  }
+
+  const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+
+  app.get('/', async (_req, reply) => {
+    return reply.code(200).header('Content-Type', 'text/html; charset=utf-8').send(indexHtml);
+  });
+
+  app.get('/assets/*', async (request, reply) => {
+    const relPath = (request.params as { '*': string })['*'] ?? '';
+    const safePath = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
+    const fullPath = path.join(distDir, 'assets', safePath);
+
+    if (!fullPath.startsWith(path.join(distDir, 'assets')) || !fs.existsSync(fullPath)) {
+      return reply.code(404).send({ error: 'NotFound', message: 'Asset not found' });
+    }
+
+    const ext = path.extname(fullPath).toLowerCase();
+    const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
+    const content = fs.readFileSync(fullPath);
+    return reply.code(200).header('Content-Type', mime).send(content);
+  });
+}
+
 /**
  * Build the unified API gateway + background workers on a single Fastify server
- * (default http://localhost:3000) serving all M1-M7, G1-G2, and Bonus routes.
+ * (default http://localhost:3000) serving all M1-M7, G1-G2, Bonus routes, and Frontend UI.
  */
 export async function createUnifiedServer(overrides?: {
   port?: number;
@@ -75,6 +126,7 @@ export async function createUnifiedServer(overrides?: {
     service: 'blinkut-unified-gateway',
     inventory_degraded: circuitState.isDegraded(),
     routes: [
+      'GET /',
       'GET /api/stores/:storeId/products',
       'GET /api/stores/nearest-available',
       'POST /api/eval/setup',
@@ -95,6 +147,8 @@ export async function createUnifiedServer(overrides?: {
 
   // Dynamic self-URL holder so port:0 tests and port:3000 dev both resolve accurately
   let selfBaseUrl = `http://127.0.0.1:${overrides?.port ?? config.port}`;
+
+  registerFrontendStaticRoutes(app);
 
   registerCatalogRoutes(app, {
     pool,
@@ -139,7 +193,7 @@ export async function createUnifiedServer(overrides?: {
   });
 
   const listenPort = overrides?.port ?? config.port;
-  await app.listen({ port: listenPort, host: '0.0.0.0' });
+  await app.listen({ port: listenPort, host: '0.0.0.0', backlog: 1024 });
   const address = app.server.address();
   const actualPort = address && typeof address === 'object' ? address.port : listenPort;
   selfBaseUrl = `http://127.0.0.1:${actualPort}`;

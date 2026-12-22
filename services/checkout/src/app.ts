@@ -334,6 +334,35 @@ export function registerCheckoutRoutes(
 
     const { order_id, status, provider_ref, reason } = parsed.data;
 
+    const { rows: preRows } = await pool.query<OrderRecord>(
+      `SELECT * FROM checkout.orders WHERE id = $1`,
+      [order_id],
+    );
+    if (preRows.length === 0) {
+      return reply.code(404).send({ error: 'NotFound', message: 'Order not found' });
+    }
+    const preOrder = preRows[0];
+    if (preOrder.status !== 'PENDING') {
+      return reply.code(200).send({
+        received: true,
+        order_id: preOrder.id,
+        status: preOrder.status,
+      });
+    }
+
+    // Execute inventory state transition BEFORE opening the checkout transaction
+    // so no DB connection is held across an outbound HTTP call under high concurrency.
+    let confirmedStock: { available: number; reserved: number } | null = null;
+    if (status === 'SUCCEEDED') {
+      confirmedStock = await callInventoryConfirm(preOrder.reservation_id, request.correlationId);
+    } else {
+      await compensateInventoryRelease(
+        preOrder.reservation_id,
+        'PAYMENT_FAILED',
+        request.correlationId,
+      );
+    }
+
     const outcome = await withTransaction(pool, async (client) => {
       const { rows } = await client.query<OrderRecord>(
         `SELECT * FROM checkout.orders WHERE id = $1 FOR UPDATE`,
@@ -350,7 +379,7 @@ export function registerCheckoutRoutes(
       }
 
       if (status === 'SUCCEEDED') {
-        const stock = await callInventoryConfirm(order.reservation_id, request.correlationId);
+        const stock = confirmedStock ?? { available: 0, reserved: 0 };
 
         const { rows: updated } = await client.query<OrderRecord>(
           `UPDATE checkout.orders
@@ -388,13 +417,6 @@ export function registerCheckoutRoutes(
 
         return { kind: 'confirmed' as const, order: updated[0] };
       }
-
-      // Payment FAILED or TIMEOUT -> Saga compensation releases reserved stock
-      await compensateInventoryRelease(
-        order.reservation_id,
-        'PAYMENT_FAILED',
-        request.correlationId,
-      );
 
       const failureReason =
         reason ?? (status === 'TIMEOUT' ? 'PAYMENT_GATEWAY_TIMEOUT' : 'PAYMENT_DECLINED');
