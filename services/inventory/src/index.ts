@@ -4,6 +4,7 @@ import {
   createRedisClient,
   ensureDatabaseSchemas,
   loadConfig,
+  startOutboxRelay,
 } from '@blinkut/shared';
 import { buildInventoryApp } from './app';
 import { startTtlSweeper } from './sweeper';
@@ -17,6 +18,14 @@ async function main(): Promise<void> {
   await ensureDatabaseSchemas(pool);
 
   const sweeper = startTtlSweeper(pool, logger, config.ttlSweeperIntervalMs);
+  const relay = startOutboxRelay(
+    pool,
+    redis,
+    ['inventory'],
+    logger,
+    config.outboxPollIntervalMs,
+    config.streamShards,
+  );
   const app = buildInventoryApp({
     pool,
     redis,
@@ -32,6 +41,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     logger.info('Shutting down inventory service');
     sweeper.stop();
+    relay.stop();
     await app.close();
     await redis.quit();
     await pool.end();

@@ -10,6 +10,9 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "typecheck": "tsc -p tsconfig.base.json --noEmit",
+    "test:inventory": "tsx --test services/inventory/test/inventory.test.ts",
+    "test:e2e": "tsx --test tests/e2e.test.ts",
+    "test": "tsx --test services/inventory/test/inventory.test.ts tests/e2e.test.ts",
     "dev:catalog": "tsx watch services/catalog/src/index.ts",
     "dev:inventory": "tsx watch services/inventory/src/index.ts",
     "dev:checkout": "tsx watch services/checkout/src/index.ts",
