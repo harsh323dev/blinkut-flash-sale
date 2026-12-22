@@ -21,6 +21,14 @@ export interface AppConfig {
   outboxPollIntervalMs: number;
   workerMaxRetries: number;
   streamShards: number;
+  rateLimitEnabled: boolean;
+  rateLimitWindowSeconds: number;
+  rateLimitReserveMax: number;
+  rateLimitCheckoutMax: number;
+  waitingRoomActiveSlots: number;
+  waitingRoomAdmitPerSec: number;
+  geminiApiKey?: string;
+  groqApiKey?: string;
   catalogServiceUrl: string;
   inventoryServiceUrl: string;
   checkoutServiceUrl: string;
@@ -49,6 +57,14 @@ export function loadConfig(): AppConfig {
     outboxPollIntervalMs: Number(process.env.OUTBOX_POLL_INTERVAL_MS ?? 200),
     workerMaxRetries: Number(process.env.WORKER_MAX_RETRIES ?? 3),
     streamShards: Number(process.env.STREAM_SHARDS ?? 8),
+    rateLimitEnabled: (process.env.RATE_LIMIT_ENABLED ?? 'true').toLowerCase() === 'true',
+    rateLimitWindowSeconds: Number(process.env.RATE_LIMIT_WINDOW_SECONDS ?? 60),
+    rateLimitReserveMax: Number(process.env.RATE_LIMIT_RESERVE_MAX ?? 200),
+    rateLimitCheckoutMax: Number(process.env.RATE_LIMIT_CHECKOUT_MAX ?? 200),
+    waitingRoomActiveSlots: Number(process.env.WAITING_ROOM_ACTIVE_SLOTS ?? 50),
+    waitingRoomAdmitPerSec: Number(process.env.WAITING_ROOM_ADMIT_PER_SEC ?? 20),
+    geminiApiKey: process.env.GEMINI_API_KEY || undefined,
+    groqApiKey: process.env.GROQ_API_KEY || undefined,
     catalogServiceUrl: process.env.CATALOG_SERVICE_URL ?? 'http://localhost:3001',
     inventoryServiceUrl: process.env.INVENTORY_SERVICE_URL ?? 'http://localhost:3002',
     checkoutServiceUrl: process.env.CHECKOUT_SERVICE_URL ?? 'http://localhost:3003',

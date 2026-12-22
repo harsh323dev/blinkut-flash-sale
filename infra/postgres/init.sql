@@ -8,6 +8,14 @@ CREATE SCHEMA IF NOT EXISTS worker;
 -- ============================================================================
 -- CATALOG SCHEMA (CQRS Read Model)
 -- ============================================================================
+CREATE TABLE IF NOT EXISTS catalog.stores (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS catalog.products (
   id TEXT PRIMARY KEY,
   store_id TEXT NOT NULL,

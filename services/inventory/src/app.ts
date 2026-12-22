@@ -22,6 +22,9 @@ const evalSetupSchema = z.object({
   users: z.union([z.number().int().min(1).max(1000), z.array(z.string().min(1)).min(1)]),
   product_name: z.string().min(1).optional(),
   price_paise: z.number().int().min(0).optional(),
+  store_name: z.string().min(1).optional(),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
 });
 
 const reserveSchema = z.object({
@@ -77,13 +80,40 @@ export function registerInventoryRoutes(
       });
     }
 
-    const { store_id, product_id, stock, users, product_name, price_paise } = parsed.data;
+    const {
+      store_id,
+      product_id,
+      stock,
+      users,
+      product_name,
+      price_paise,
+      store_name,
+      lat,
+      lng,
+    } = parsed.data;
     const userIds =
       typeof users === 'number'
         ? Array.from({ length: users }, (_, idx) => `eval_user_${idx + 1}`)
         : users;
 
     const catalogProducts = await withTransaction(pool, async (client) => {
+      await client.query(
+        `INSERT INTO catalog.stores (id, name, lat, lng)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (id)
+         DO UPDATE SET name = COALESCE($2, catalog.stores.name),
+                       lat = COALESCE($5, catalog.stores.lat),
+                       lng = COALESCE($6, catalog.stores.lng)`,
+        [
+          store_id,
+          store_name ?? `Blinkut Dark Store ${store_id}`,
+          lat ?? 12.9716,
+          lng ?? 77.5946,
+          lat ?? null,
+          lng ?? null,
+        ],
+      );
+
       // Clear stale orders/reservations for this store+product so repeated eval runs start clean
       await client.query(
         `DELETE FROM checkout.orders WHERE store_id = $1 AND product_id = $2`,

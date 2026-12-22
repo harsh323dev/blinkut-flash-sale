@@ -1,0 +1,17 @@
+{
+  "name": "@blinkut/ops-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "main": "dist/mcp.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/mcp.js"
+  },
+  "dependencies": {
+    "@blinkut/shared": "*",
+    "fastify": "^5.2.0",
+    "ioredis": "^5.4.2",
+    "pg": "^8.13.1",
+    "zod": "^3.24.1"
+  }
+}

@@ -15,20 +15,26 @@ import { registerCatalogRoutes } from '../services/catalog/src/app';
 import { registerCheckoutRoutes } from '../services/checkout/src/app';
 import { registerInventoryRoutes } from '../services/inventory/src/app';
 import { startTtlSweeper } from '../services/inventory/src/sweeper';
+import { registerOpsRoutes } from '../services/ops-mcp/src/app';
+import { TelemetryCollector, registerTelemetryHooks } from '../services/ops-mcp/src/telemetry';
 import { registerWorkerAdminRoutes } from '../services/worker/src/app';
 import { ensureConsumerGroups, startWorkerLoop } from '../services/worker/src/consumer';
+import { type SpikeProtectionOptions, registerSpikeProtection } from './spike-protection';
 
 export interface UnifiedServerContext {
   app: FastifyInstance;
   pool: Pool;
   redis: Redis;
+  telemetry: TelemetryCollector;
   port: number;
+  pauseWorker: () => Promise<void>;
+  resumeWorker: () => void;
   stopBackgroundJobs: () => Promise<void>;
 }
 
 /**
  * Build the unified API gateway + background workers on a single Fastify server
- * (default http://localhost:3000) serving all M1, M2, M3, M4, and G2 routes.
+ * (default http://localhost:3000) serving all M1-M7, G1-G2, and Bonus routes.
  */
 export async function createUnifiedServer(overrides?: {
   port?: number;
@@ -36,6 +42,7 @@ export async function createUnifiedServer(overrides?: {
   ttlSweeperIntervalMs?: number;
   outboxPollIntervalMs?: number;
   workerPollIntervalMs?: number;
+  spikeProtection?: SpikeProtectionOptions;
 }): Promise<UnifiedServerContext> {
   const config = loadConfig();
   const logger: Logger = createLogger('gateway');
@@ -46,18 +53,40 @@ export async function createUnifiedServer(overrides?: {
   await ensureConsumerGroups(redis, config.streamShards);
 
   const app = Fastify({ logger: false });
+  const telemetry = new TelemetryCollector(redis);
+
   registerCorrelationIdHook(app);
+  registerTelemetryHooks(app, telemetry, 'gateway');
+
+  const circuitState = registerSpikeProtection(app, redis, {
+    rateLimitEnabled: config.rateLimitEnabled,
+    rateLimitWindowSeconds: config.rateLimitWindowSeconds,
+    rateLimitReserveMax: config.rateLimitReserveMax,
+    rateLimitCheckoutMax: config.rateLimitCheckoutMax,
+    waitingRoomActiveSlots: config.waitingRoomActiveSlots,
+    waitingRoomAdmitPerSec: config.waitingRoomAdmitPerSec,
+    enableEvalHooks: config.enableEvalHooks,
+    jwtSecret: config.jwtSecret,
+    ...overrides?.spikeProtection,
+  });
 
   app.get('/health', async () => ({
     status: 'ok',
     service: 'blinkut-unified-gateway',
+    inventory_degraded: circuitState.isDegraded(),
     routes: [
       'GET /api/stores/:storeId/products',
+      'GET /api/stores/nearest-available',
       'POST /api/eval/setup',
       'POST /api/cart/reserve',
       'POST /api/checkout',
       'POST /api/payments/webhook',
       'GET /api/orders/:id',
+      'POST /api/waiting-room/join',
+      'GET /api/waiting-room/status/:token',
+      'GET /metrics',
+      'GET /api/metrics/summary',
+      'POST /api/ops/ask',
       'GET /api/admin/dlq',
       'POST /api/admin/dlq/replay',
       'POST /api/admin/events/replay',
@@ -67,7 +96,12 @@ export async function createUnifiedServer(overrides?: {
   // Dynamic self-URL holder so port:0 tests and port:3000 dev both resolve accurately
   let selfBaseUrl = `http://127.0.0.1:${overrides?.port ?? config.port}`;
 
-  registerCatalogRoutes(app, { pool, redis, logger });
+  registerCatalogRoutes(app, {
+    pool,
+    redis,
+    logger,
+    isInventoryDegraded: circuitState.isDegraded,
+  });
   registerInventoryRoutes(app, {
     pool,
     redis,
@@ -95,6 +129,14 @@ export async function createUnifiedServer(overrides?: {
     logger,
     streamShards: config.streamShards,
   });
+  registerOpsRoutes(app, {
+    telemetry,
+    pool,
+    redis,
+    enableEvalHooks: config.enableEvalHooks,
+    geminiApiKey: config.geminiApiKey,
+    groqApiKey: config.groqApiKey,
+  });
 
   const listenPort = overrides?.port ?? config.port;
   await app.listen({ port: listenPort, host: '0.0.0.0' });
@@ -115,24 +157,46 @@ export async function createUnifiedServer(overrides?: {
     overrides?.outboxPollIntervalMs ?? config.outboxPollIntervalMs,
     config.streamShards,
   );
-  const workerLoop = startWorkerLoop(pool, redis, logger, {
+
+  let workerLoop: { stop: () => Promise<void> } | null = startWorkerLoop(pool, redis, logger, {
     consumerName: `unified-worker-${process.pid}`,
     streamShards: config.streamShards,
     maxRetries: config.workerMaxRetries,
     pollIntervalMs: overrides?.workerPollIntervalMs ?? 100,
   });
 
+  const pauseWorker = async () => {
+    if (workerLoop) {
+      await workerLoop.stop();
+      workerLoop = null;
+    }
+  };
+
+  const resumeWorker = () => {
+    if (!workerLoop) {
+      workerLoop = startWorkerLoop(pool, redis, logger, {
+        consumerName: `unified-worker-${process.pid}`,
+        streamShards: config.streamShards,
+        maxRetries: config.workerMaxRetries,
+        pollIntervalMs: overrides?.workerPollIntervalMs ?? 100,
+      });
+    }
+  };
+
   const stopBackgroundJobs = async () => {
     sweeper.stop();
     relay.stop();
-    await workerLoop.stop();
+    await pauseWorker();
   };
 
   return {
     app,
     pool,
     redis,
+    telemetry,
     port: actualPort,
+    pauseWorker,
+    resumeWorker,
     stopBackgroundJobs,
   };
 }

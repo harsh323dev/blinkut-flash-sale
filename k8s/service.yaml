@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: blinkut-flash-sale
+  labels:
+    app: blinkut-flash-sale
+spec:
+  type: ClusterIP
+  selector:
+    app: blinkut-flash-sale
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 3000

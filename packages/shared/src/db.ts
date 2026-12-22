@@ -61,7 +61,14 @@ export async function ensureDatabaseSchemas(pool: Pool): Promise<void> {
     throw new Error(`Could not locate infra/postgres/init.sql from ${process.cwd()}`);
   }
   const sql = fs.readFileSync(sqlPath, 'utf8');
-  await pool.query(sql);
+  const client = await pool.connect();
+  try {
+    await client.query('SELECT pg_advisory_lock(982451653)');
+    await client.query(sql);
+  } finally {
+    await client.query('SELECT pg_advisory_unlock(982451653)').catch(() => {});
+    client.release();
+  }
 }
 
 export async function closeSharedPgPool(): Promise<void> {
