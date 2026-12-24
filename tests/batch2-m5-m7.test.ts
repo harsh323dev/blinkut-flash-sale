@@ -208,17 +208,40 @@ test('M5 Spike Protection, M7 RED Metrics + AI Ops/MCP, and Bonus Nearest-Store 
     });
     assert.equal(askRes.status, 200);
     const askBody = (await askRes.json()) as {
+      intent: string;
       answer: string;
       root_cause: string;
       matching_error_count: number;
       correlation_ids: string[];
     };
+    assert.equal(askBody.intent, 'error_spike');
     assert.match(askBody.root_cause, /5xx|checkout/i);
     assert.ok(askBody.matching_error_count >= 6);
     assert.ok(
       spikeBody.correlation_ids.some((id) => askBody.correlation_ids.includes(id)),
       'Expected AI Ops diagnosis to include spike correlation IDs',
     );
+
+    // Multi-intent checks: latency, inventory audit, and DLQ inspection
+    const latencyRes = await fetch(`${baseUrl}/api/ops/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question: 'Which endpoint has the highest p95 latency?' }),
+    });
+    assert.equal(latencyRes.status, 200);
+    const latencyBody = (await latencyRes.json()) as { intent: string; answer: string };
+    assert.equal(latencyBody.intent, 'latency_analysis');
+    assert.match(latencyBody.answer, /p95=/i);
+
+    const auditRes = await fetch(`${baseUrl}/api/ops/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question: 'Did any oversell happen? Audit inventory' }),
+    });
+    assert.equal(auditRes.status, 200);
+    const auditBody = (await auditRes.json()) as { intent: string; root_cause: string };
+    assert.equal(auditBody.intent, 'inventory_audit');
+    assert.match(auditBody.root_cause, /Zero oversell/i);
 
     // Verify MCP server tools (tools/list + all 3 tool calls)
     const listResp = (await handleMcpRequest(

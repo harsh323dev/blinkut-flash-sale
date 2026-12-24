@@ -582,18 +582,33 @@ export default function App() {
 
       {activeTab === 'ops' && (
         <div className="card">
-          <h2>AI Ops Copilot (Logs + RED Metrics + DLQ Root-Cause Analysis)</h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+            <h2 style={{ margin: 0 }}>AI Ops Copilot (Logs + RED Metrics + Inventory + DLQ)</h2>
+            <span className="pill blue">MCP Tools: query_logs · get_red_metrics · diagnose_spike</span>
+          </div>
+          <p style={{ margin: '0 0 12px', color: 'var(--muted)', fontSize: '0.86rem' }}>
+            Ask about error spikes, slowest p95 endpoints, DLQ backlog, inventory oversell audits, or paste an X-Correlation-ID.
+            Uses deterministic RCA for free (or Gemini/Groq automatically if GEMINI_API_KEY / GROQ_API_KEY is set).
+          </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-            <button
-              className="btn"
-              onClick={() => {
-                const q = 'Why did checkout errors spike?';
-                setOpsQuestion(q);
-                handleAskOps(q);
-              }}
-            >
-              Preset: &ldquo;Why did checkout errors spike?&rdquo;
-            </button>
+            {[
+              'Why did checkout errors spike?',
+              'Which endpoint has the highest p95 latency?',
+              'Are there any poisoned events in the DLQ?',
+              'Did any oversell happen? Audit inventory & orders',
+              'What is our current RPS and error rate?',
+            ].map((preset) => (
+              <button
+                key={preset}
+                className="btn"
+                onClick={() => {
+                  setOpsQuestion(preset);
+                  handleAskOps(preset);
+                }}
+              >
+                {preset}
+              </button>
+            ))}
             <button className="btn danger" onClick={handleTriggerSpike}>
               Trigger Simulated Error Spike
             </button>
