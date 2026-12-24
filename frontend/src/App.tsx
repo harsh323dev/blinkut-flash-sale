@@ -603,7 +603,6 @@ export default function App() {
                 className="btn"
                 onClick={() => {
                   setOpsQuestion(preset);
-                  handleAskOps(preset);
                 }}
               >
                 {preset}
@@ -619,6 +618,9 @@ export default function App() {
               style={{ flex: 1 }}
               value={opsQuestion}
               onChange={(e) => setOpsQuestion(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleAskOps();
+              }}
               placeholder="Ask about spikes, latency, DLQ, or correlation IDs..."
             />
             <button className="btn primary" onClick={() => handleAskOps()}>
