@@ -68,10 +68,14 @@ export async function ensureDatabaseSchemas(pool: Pool): Promise<void> {
   const sql = fs.readFileSync(sqlPath, 'utf8');
   const client = await pool.connect();
   try {
-    await client.query('SELECT pg_advisory_lock(982451653)');
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(982451653)');
     await client.query(sql);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
   } finally {
-    await client.query('SELECT pg_advisory_unlock(982451653)').catch(() => {});
     client.release();
   }
 }
