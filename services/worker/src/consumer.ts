@@ -263,6 +263,7 @@ export async function consumeStreamsCycle(
     maxRetries?: number;
     count?: number;
     blockMs?: number;
+    checkPending?: boolean;
   } = {},
 ): Promise<ConsumeCycleStats> {
   const consumerName = options.consumerName ?? 'worker-1';
@@ -270,6 +271,7 @@ export async function consumeStreamsCycle(
   const streamShards = options.streamShards ?? DEFAULT_STREAM_SHARDS;
   const maxRetries = options.maxRetries ?? 3;
   const count = options.count ?? 50;
+  const checkPending = options.checkPending ?? true;
   const streams = getAllDomainStreamNames(streamShards);
 
   const stats: ConsumeCycleStats = {
@@ -304,23 +306,26 @@ export async function consumeStreamsCycle(
     }
   };
 
-  // 1. Drain pending retries first ('0')
-  const pending = (await redis.xreadgroup(
-    'GROUP',
-    groupName,
-    consumerName,
-    'COUNT',
-    count,
-    'STREAMS',
-    ...streams,
-    ...streams.map(() => '0'),
-  )) as Array<[string, Array<[string, string[]]>]> | null;
+  // 1. Drain pending retries when requested ('0')
+  if (checkPending) {
+    const pending = (await redis.xreadgroup(
+      'GROUP',
+      groupName,
+      consumerName,
+      'COUNT',
+      count,
+      'STREAMS',
+      ...streams,
+      ...streams.map(() => '0'),
+    )) as Array<[string, Array<[string, string[]]>]> | null;
 
-  await applyBatch(pending);
+    await applyBatch(pending);
+  }
 
-  // 2. Read newly arrived events ('>')
+  // 2. Read newly arrived events ('>'), blocking quietly only when idle (no pending retries)
+  const effectiveBlockMs = stats.retried > 0 ? 0 : (options.blockMs ?? 0);
   const newEntries =
-    options.blockMs && options.blockMs > 0
+    effectiveBlockMs > 0
       ? ((await redis.xreadgroup(
           'GROUP',
           groupName,
@@ -328,7 +333,7 @@ export async function consumeStreamsCycle(
           'COUNT',
           count,
           'BLOCK',
-          options.blockMs,
+          effectiveBlockMs,
           'STREAMS',
           ...streams,
           ...streams.map(() => '>'),
@@ -349,7 +354,7 @@ export async function consumeStreamsCycle(
   return stats;
 }
 
-/** Start continuous Redis Streams consumer loop in background. */
+/** Start continuous Redis Streams consumer loop using a dedicated blocking connection. */
 export function startWorkerLoop(
   pool: Pool,
   redis: Redis,
@@ -359,28 +364,36 @@ export function startWorkerLoop(
     streamShards?: number;
     maxRetries?: number;
     pollIntervalMs?: number;
+    blockMs?: number;
   } = {},
 ): { stop: () => Promise<void> } {
   let stopped = false;
   let runningPromise: Promise<void> | null = null;
   const pollIntervalMs = options.pollIntervalMs ?? 150;
+  const blockMs = options.blockMs ?? 5000;
+  const loopRedis = redis.duplicate();
 
   const loop = async () => {
-    await ensureConsumerGroups(redis, options.streamShards ?? DEFAULT_STREAM_SHARDS);
+    await ensureConsumerGroups(loopRedis, options.streamShards ?? DEFAULT_STREAM_SHARDS);
+    let checkPendingNext = true;
+
     while (!stopped) {
       try {
-        const res = await consumeStreamsCycle(pool, redis, logger, {
+        const res = await consumeStreamsCycle(pool, loopRedis, logger, {
           consumerName: options.consumerName,
           streamShards: options.streamShards,
           maxRetries: options.maxRetries,
-          blockMs: 0,
+          blockMs,
+          checkPending: checkPendingNext,
         });
-        if (res.processed === 0 && res.retried === 0 && res.dlq === 0) {
+        checkPendingNext = res.retried > 0;
+        if (res.retried > 0) {
           await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
         }
       } catch (err) {
         if (!stopped) {
           logger.error({ err }, 'Worker stream consumer cycle error');
+          checkPendingNext = true;
           await new Promise((resolve) => setTimeout(resolve, 500));
         }
       }
@@ -392,8 +405,9 @@ export function startWorkerLoop(
   return {
     stop: async () => {
       stopped = true;
+      loopRedis.disconnect();
       if (runningPromise) {
-        await runningPromise;
+        await runningPromise.catch(() => {});
       }
     },
   };
