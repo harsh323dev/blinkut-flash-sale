@@ -322,8 +322,15 @@ export function registerTelemetryHooks(
 
   app.addHook('onResponse', (request: FastifyRequest, reply: FastifyReply, done) => {
     const route = normalizeRoute(request);
-    // Skip noise from static UI assets or metrics polling if desired; keep /api/* and /metrics
-    if (route === '/metrics' || route.startsWith('/assets/')) {
+    // Skip healthchecks, static UI, and telemetry self-polling so RED metrics reflect real API traffic
+    if (
+      route === '/' ||
+      route === '/health' ||
+      route === '/metrics' ||
+      route === '/api/metrics/summary' ||
+      route === '/api/ops/logs' ||
+      route.startsWith('/assets/')
+    ) {
       done();
       return;
     }
