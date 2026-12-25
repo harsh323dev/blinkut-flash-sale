@@ -4,12 +4,14 @@ export const DLQ_STREAM = 'events:dlq';
 export const CATALOG_CONSUMER_GROUP = 'catalog-workers';
 export const DEFAULT_STREAM_SHARDS = 8;
 
-/** Create a configured ioredis client instance. */
+/** Create a configured ioredis client instance (supports local redis:// and Upstash rediss://). */
 export function createRedisClient(redisUrl: string): Redis {
+  const isTls = redisUrl.startsWith('rediss://');
   return new Redis(redisUrl, {
     maxRetriesPerRequest: null,
     enableReadyCheck: true,
     lazyConnect: false,
+    ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
   });
 }
 

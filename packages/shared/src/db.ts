@@ -4,27 +4,32 @@ import { Pool, type PoolClient } from 'pg';
 
 let sharedPool: Pool | null = null;
 
+function buildPoolConfig(databaseUrl: string, max: number) {
+  const needsSsl =
+    databaseUrl.includes('sslmode=require') ||
+    databaseUrl.includes('neon.tech') ||
+    process.env.PGSSLMODE === 'require';
+
+  return {
+    connectionString: databaseUrl,
+    max,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 15_000,
+    ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  };
+}
+
 /** Create or return a singleton PostgreSQL connection pool. */
 export function getPgPool(databaseUrl: string): Pool {
   if (!sharedPool) {
-    sharedPool = new Pool({
-      connectionString: databaseUrl,
-      max: 25,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 5_000,
-    });
+    sharedPool = new Pool(buildPoolConfig(databaseUrl, 25));
   }
   return sharedPool;
 }
 
 /** Create an independent PostgreSQL pool (useful for isolated tests or services). */
 export function createPgPool(databaseUrl: string, max = 20): Pool {
-  return new Pool({
-    connectionString: databaseUrl,
-    max,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
-  });
+  return new Pool(buildPoolConfig(databaseUrl, max));
 }
 
 /** Execute a callback inside an explicit BEGIN / COMMIT / ROLLBACK transaction. */

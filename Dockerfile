@@ -45,4 +45,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO- "http://127.0.0.1:${PORT:-3000}/health" >/dev/null || exit 1
 
-CMD ["npx", "tsx", "src/dev-server.ts"]
+CMD ["./node_modules/.bin/tsx", "src/dev-server.ts"]
