@@ -98,6 +98,8 @@ export default function App() {
   // Tab 2: Observability state
   const [metrics, setMetrics] = useState<MetricsSummary | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [metricsUpdatedAt, setMetricsUpdatedAt] = useState('');
+  const [metricsLoading, setMetricsLoading] = useState(false);
 
   // Tab 3: AI Ops Copilot state
   const [opsQuestion, setOpsQuestion] = useState('Why did checkout errors spike?');
@@ -122,13 +124,27 @@ export default function App() {
   }
 
   async function refreshMetrics() {
+    setMetricsLoading(true);
     try {
       const res = await fetch('/api/metrics/summary');
       if (res.ok) {
         setMetrics(await res.json());
+        setMetricsUpdatedAt(new Date().toLocaleTimeString());
       }
     } catch {
       // Ignore
+    } finally {
+      setMetricsLoading(false);
+    }
+  }
+
+  async function handleResetMetrics() {
+    setMetricsLoading(true);
+    try {
+      await fetch('/api/ops/reset', { method: 'POST' });
+      await refreshMetrics();
+    } finally {
+      setMetricsLoading(false);
     }
   }
 
@@ -500,14 +516,22 @@ export default function App() {
 
       {activeTab === 'observability' && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn primary" onClick={refreshMetrics}>
-                Refresh Metrics
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 14, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button className="btn primary" onClick={refreshMetrics} disabled={metricsLoading}>
+                {metricsLoading ? 'Refreshing...' : 'Refresh Metrics'}
+              </button>
+              <button className="btn danger" onClick={handleResetMetrics} disabled={metricsLoading}>
+                Reset Metrics
               </button>
               <a className="btn" href="/metrics" target="_blank" rel="noreferrer">
                 Open Raw /metrics
               </a>
+              {metricsUpdatedAt && (
+                <span style={{ color: 'var(--muted)', fontSize: '0.8rem' }}>
+                  Updated {metricsUpdatedAt}
+                </span>
+              )}
             </div>
             <label style={{ flex: 'none', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <input

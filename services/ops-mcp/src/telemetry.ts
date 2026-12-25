@@ -85,6 +85,23 @@ export class TelemetryCollector {
     this.maxSamples = options?.maxSamples ?? 5000;
   }
 
+  /** Clear all in-memory and Redis-backed RED counters and structured logs. */
+  async reset(): Promise<void> {
+    this.logs.length = 0;
+    this.requestTimestampsMs.length = 0;
+    this.allLatenciesMs.length = 0;
+    this.routeStats.clear();
+    this.totalRequests = 0;
+    this.errors4xx = 0;
+    this.errors5xx = 0;
+    this.latencySumMs = 0;
+    this.bucketCounts.fill(0);
+
+    if (this.redis) {
+      await this.redis.del(OPS_LOGS_REDIS_KEY, OPS_METRICS_REDIS_KEY).catch(() => {});
+    }
+  }
+
   /** Record a completed request or synthetic event into RED metrics and log ring buffer. */
   record(entry: StructuredTelemetryLog): void {
     const nowMs = Date.now();
@@ -329,6 +346,7 @@ export function registerTelemetryHooks(
       route === '/metrics' ||
       route === '/api/metrics/summary' ||
       route === '/api/ops/logs' ||
+      route === '/api/ops/reset' ||
       route.startsWith('/assets/')
     ) {
       done();

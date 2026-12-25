@@ -101,6 +101,17 @@ export function registerOpsRoutes(
     return reply.code(200).send(diagnosis);
   });
 
+  /** POST /api/ops/reset — Reset RED metrics counters & log ring buffer for clean demos */
+  app.post('/api/ops/reset', async (_request, reply) => {
+    if (!enableEvalHooks) {
+      return reply
+        .code(403)
+        .send({ error: 'Forbidden', message: 'Evaluation hooks are disabled' });
+    }
+    await telemetry.reset();
+    return reply.code(200).send({ reset: true });
+  });
+
   /** POST /api/eval/simulate-error-spike — Synthetic spike generator for live AI Ops testing */
   app.post('/api/eval/simulate-error-spike', async (request, reply) => {
     if (!enableEvalHooks) {
